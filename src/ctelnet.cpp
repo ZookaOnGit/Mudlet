@@ -2,7 +2,7 @@
  *   Copyright (C) 2002-2005 by Tomas Mecir - kmuddy@kmuddy.com            *
  *   Copyright (C) 2008-2013 by Heiko Koehn - KoehnHeiko@googlemail.com    *
  *   Copyright (C) 2013-2014, 2017-2019, 2021-2022, 2025-2026              *
- *                              by Stephen Lyons - slysven@virginmedia.com *
+ *                                       by Stephen Lyons - slysven1@pm.me *
  *   Copyright (C) 2014-2017 by Ahmed Charles - acharles@outlook.com       *
  *   Copyright (C) 2015 by Florian Scheel - keneanung@googlemail.com       *
  *   Copyright (C) 2016 by Ian Adkins - ieadkins@gmail.com                 *
@@ -41,6 +41,7 @@
 #include "TMap.h"
 #include "TMedia.h"
 #include "TRoomDB.h"
+#include "TcpRoundTripTime.h"
 #include "GMCPAuthenticator.h"
 #include "TTextCodec.h"
 #include "TEncodingHelper.h"
@@ -272,6 +273,7 @@ void cTelnet::reset()
     // After ECHO is released, or a disconnect during the auto-login opens a box
     setAutoLoginPending(false);
     mGA_Driver = false;
+    mNetworkLatencyFromKernel = false;
     forgetPromptEnd();
     // An outstanding measurement belongs to the connection being reset, so the
     // next connection's first packet must not be taken for its reply
@@ -1470,6 +1472,13 @@ void cTelnet::slot_socketConnected()
     mpSocket->setReadBufferSize(1024 * 1024);
     reset();
     setKeepAlive(mpSocket->socketDescriptor());
+    // A proxied connection's descriptor is not the game's, whether the proxy is the profile's or one set in the
+    // system's settings
+    mNetworkLatencyFromKernel =
+            mKernelNetworkLatencyAllowed && !mConnectViaProxy && tcpSocketConnectedTo(mpSocket->socketDescriptor(), mpSocket->peerAddress(), mpSocket->peerPort()) && readKernelNetworkLatency();
+    if (mNetworkLatencyFromKernel) {
+        emit signal_networkLatencyKnown();
+    }
 
 #if !defined(QT_NO_SSL)
     if (mCurrent_sslTsl) {
@@ -2476,7 +2485,7 @@ bool cTelnet::socketOutRaw(std::string& data)
 
     // A write made while a measurement is already running does not start
     // another: the reading belongs to the first write still waiting on a reply
-    if (mGA_Driver && !mWaitingForResponse) {
+    if (mGA_Driver && !mNetworkLatencyFromKernel && !mWaitingForResponse) {
         beginNetworkLatencyMeasurement();
     }
 
@@ -2534,6 +2543,18 @@ void cTelnet::abandonNetworkLatencyMeasurement()
     if (mpNetworkLatencyBeatTimer) {
         mpNetworkLatencyBeatTimer->stop();
     }
+}
+
+// The kernel's figure changes only when data Mudlet sent is acknowledged, and
+// every segment from the game holds the acknowledgement of all received by
+// then, so a read is when a new figure can be there.
+bool cTelnet::readKernelNetworkLatency()
+{
+    const auto roundTrip = tcpRoundTripTime(mpSocket->socketDescriptor());
+    if (roundTrip) {
+        networkLatencyTime = std::chrono::duration<double>(*roundTrip).count();
+    }
+    return roundTrip.has_value();
 }
 
 void cTelnet::checkNAWS()
@@ -6685,6 +6706,9 @@ void cTelnet::endReplay(const QString& message)
     if (!message.isEmpty()) {
         postMessage(message);
     }
+    if (mpHost && !mpHost->isClosingDown()) {
+        emit signal_replayEnded();
+    }
     if (auto* replay = MudletReplay::self()) {
         replay->over();
     }
@@ -6817,7 +6841,9 @@ void cTelnet::slot_socketReadyToBeRead()
         return;
     }
 
-    if (mWaitingForResponse) {
+    if (mNetworkLatencyFromKernel && mpSocket) {
+        readKernelNetworkLatency();
+    } else if (mWaitingForResponse) {
         finishNetworkLatencyMeasurement();
     }
 

@@ -2,7 +2,7 @@
  *   Copyright (C) 2008-2013 by Heiko Koehn - KoehnHeiko@googlemail.com    *
  *   Copyright (C) 2014 by Ahmed Charles - acharles@outlook.com            *
  *   Copyright (C) 2016-2018, 2020-2023, 2025-2026 by Stephen Lyons        *
- *                                               - slysven@virginmedia.com *
+ *                                                        - slysven1@pm.me *
  *   Copyright (C) 2025 by Lecker Kebap - Leris@mudlet.org                 *
  *                                                                         *
  *   This program is free software; you can redistribute it and/or modify  *
@@ -605,8 +605,10 @@ void dlgConnectionProfiles::applyConnectionShellStyle()
     tab_connection_info->setStyleSheet(sheetOn(tab_connection_info));
     tab_options->setStyleSheet(sheetOn(tab_options));
 
+    // The title is chrome like the form's labels. The website links below it keep their link colour
     informationArea->setStyleSheet(uiDesign::inputStyleSheet(tokens, uiDesign::inputContentHeight(informationArea), qsl("#informationArea"))
-                                   + uiDesign::scrollBarStyleSheet(qsl("#informationArea QPlainTextEdit"), tokens, tokens.field));
+                                   + uiDesign::scrollBarStyleSheet(qsl("#informationArea QPlainTextEdit"), tokens, tokens.field)
+                                   + qsl("QLabel#label_information { color: %1; }").arg(tokens.mutedText.name()));
 
     // The Copy menu is parented under this row, so the row's sheet reaches it
     profileAdminArea->setStyleSheet(uiDesign::buttonStyleSheet(tokens, uiDesign::inputContentHeight(profileAdminArea)) + uiDesign::menuStyleSheet(tokens));

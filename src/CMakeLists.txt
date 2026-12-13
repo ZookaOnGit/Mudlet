@@ -1,7 +1,7 @@
 ############################################################################
 #    Copyright (C) 2014-2017 by Ahmed Charles - acharles@outlook.com       #
 #    Copyright (C) 2015-2018, 2020, 2023, 2025-2026 by Stephen Lyons       #
-#                                                - slysven@virginmedia.com #
+#                                                         - slysven1@pm.me #
 #    Copyright (C) 2018 by Huadong Qi - novload@outlook.com                #
 #    Copyright (C) 2022 by Thiago Jung Bauermann - bauermann@kolabnow.com  #
 #    Copyright (C) 2022 by Piotr Wilczynski - delwing@gmail.com            #
@@ -135,6 +135,7 @@ set(mudlet_SRCS
     TCommandHistory.cpp
     TCommandLineCompletion.cpp
     TConsoleModel.cpp
+    TcpRoundTripTime.cpp
     TDebug.cpp
     TelnetUri.cpp
     TEncodingHelper.cpp
@@ -300,6 +301,7 @@ set(mudlet_app_SRCS
     TCommandLine.cpp
     TPasswordEntry.cpp
     TConsole.cpp
+    TConsoleFootStyle.cpp
     TDebugFilterBar.cpp
     TDetachedWindow.cpp
     TDockWidget.cpp
@@ -487,6 +489,7 @@ set(mudlet_HDRS
     TConsoleFrontend.h
     TConsoleModel.h
     TConsoleModelNotifier.h
+    TcpRoundTripTime.h
     TDebug.h
     TelnetUri.h
     TEncodingHelper.h

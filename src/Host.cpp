@@ -1,7 +1,7 @@
 /***************************************************************************
  *   Copyright (C) 2008-2013 by Heiko Koehn - KoehnHeiko@googlemail.com    *
  *   Copyright (C) 2014 by Ahmed Charles - acharles@outlook.com            *
- *   Copyright (C) 2015-2026 by Stephen Lyons - slysven@virginmedia.com    *
+ *   Copyright (C) 2015-2026 by Stephen Lyons - slysven1@pm.me             *
  *   Copyright (C) 2016 by Ian Adkins - ieadkins@gmail.com                 *
  *   Copyright (C) 2018 by Huadong Qi - novload@outlook.com                *
  *   Copyright (C) 2023-2025 by Lecker Kebap - Leris@mudlet.org            *
@@ -27,6 +27,7 @@
 
 #include "discord.h"
 #include "MudletApp.h"
+#include "EditorCommand.h"
 #include "EventNames.h"
 #include "FontManager.h"
 #include "GifTracker.h"
@@ -410,12 +411,6 @@ Host::Host(int port, const QString& hostname, const QString& login, const QStrin
 
     if (MudletApp::publicTest()) {
         thankForUsingPTB();
-    }
-
-    if (MudletApp::firstLaunch()) {
-        QTimer::singleShot(0ms, this, [this]() {
-            consoleFrontend()->setCommandLinePlaceholderText(tr("Text to send to the game"));
-        });
     }
 
     connect(&mTelnet, &cTelnet::signal_disconnected, this, [this]() {
@@ -1847,9 +1842,11 @@ void Host::resetProfile_phase2()
     // carry it over - otherwise the first save after a reset silently drops all
     // of the user's saved variables from the profile:
     const QSet<QString> savedVars = mLuaInterface->getVarUnit()->savedVars;
+    const QSet<QString> leftOutVars = mLuaInterface->getVarUnit()->leftOutVars;
     const QSet<QString> hiddenByUserVars = mLuaInterface->getVarUnit()->hiddenByUser;
     mLuaInterface.reset(new LuaInterface(mLuaInterpreter.getLuaGlobalState(), &mLuaInterpreter));
     mLuaInterface->getVarUnit()->savedVars = savedVars;
+    mLuaInterface->getVarUnit()->leftOutVars = leftOutVars;
     mLuaInterface->getVarUnit()->hiddenByUser = hiddenByUserVars;
     mLuaInterpreter.loadGlobal();
     // Profile load hides Mudlet's own Lua API right after loadGlobal() (see
@@ -2761,6 +2758,8 @@ void Host::stopAllTriggers()
     // Closing stops everything too, as the windows that would show it are being let go
     if (!mIsClosingDown) {
         emit signal_emergencyStopChanged(true);
+        //: Announced to screen readers when the emergency stop is switched on, halting all triggers, aliases, timers and keys
+        announceEmergencyStop(tr("Emergency stop engaged."));
     }
 }
 
@@ -2772,6 +2771,15 @@ void Host::reenableAllTriggers()
     mTimerUnit.reenableAllTriggers();
     mKeyUnit.reenableAllTriggers();
     emit signal_emergencyStopChanged(false);
+    //: Announced to screen readers when the emergency stop is switched off, letting triggers, aliases, timers and keys run again
+    announceEmergencyStop(tr("Emergency stop disengaged."));
+}
+
+void Host::announceEmergencyStop(const QString& text)
+{
+    const QString processing = qsl("importantmostrecent");
+    TAppFrontend::instance()->announce(text, processing, true);
+    emit signal_announcementRequested(text, processing);
 }
 
 QPair<QString, QString> Host::getSearchEngine()
@@ -5220,6 +5228,29 @@ QSet<QString> Host::packagesOwningChunk(const QString& chunkName)
         return package.isEmpty() ? QSet<QString>() : QSet<QString>{package};
     }
 
+    QSet<QString> owners;
+    for (const ChunkItem& item : itemsOfChunk(chunkName)) {
+        owners.insert(item.package);
+    }
+    return owners;
+}
+
+std::optional<Host::ChunkItem> Host::itemOfChunk(const QString& chunkName, const QStringList& packages)
+{
+    const QList<ChunkItem> items = itemsOfChunk(chunkName);
+    const auto found = std::find_if(items.cbegin(), items.cend(), [&packages](const ChunkItem& item) {
+        return packages.isEmpty() ? item.package.isEmpty() : packages.contains(item.package);
+    });
+    if (found != items.cend()) {
+        return *found;
+    }
+    // Dragged into or out of a package since its code ran
+    return items.size() == 1 ? std::optional<ChunkItem>(items.constFirst()) : std::nullopt;
+}
+
+QList<Host::ChunkItem> Host::itemsOfChunk(const QString& chunkName)
+{
+    // A file's "@" and path never make one of the kinds below
     const qsizetype separator = chunkName.indexOf(qsl(": "));
     if (separator < 0) {
         return {};
@@ -5227,10 +5258,10 @@ QSet<QString> Host::packagesOwningChunk(const QString& chunkName)
     const QStringView kind = QStringView(chunkName).left(separator);
     const QString name = chunkName.mid(separator + 2);
 
-    QSet<QString> owners;
+    QList<ChunkItem> items;
     // Disabled items count: their code may already have run, and permScript()
     // makes them disabled. Items with no code, like a package's folder, do not.
-    auto addOwner = [&owners](auto* item) {
+    auto addItem = [&items](const EditorViewType view, auto* item) {
         if (!item || item->isTemporary() || item->getScript().isEmpty()) {
             return;
         }
@@ -5238,35 +5269,35 @@ QSet<QString> Host::packagesOwningChunk(const QString& chunkName)
         while (root->getParent()) {
             root = root->getParent();
         }
-        owners.insert(root->mPackageName);
+        items.append({view, item->getID(), root->mPackageName});
     };
 
     if (kind == u"Script") {
         for (const int id : mScriptUnit.findItems(name)) {
-            addOwner(mScriptUnit.getScript(id));
+            addItem(EditorViewType::cmScriptView, mScriptUnit.getScript(id));
         }
     } else if (kind == u"Trigger") {
         for (const int id : mTriggerUnit.findItems(name)) {
-            addOwner(mTriggerUnit.getTrigger(id));
+            addItem(EditorViewType::cmTriggerView, mTriggerUnit.getTrigger(id));
         }
     } else if (kind == u"Alias") {
         for (const int id : mAliasUnit.findItems(name, true, true)) {
-            addOwner(mAliasUnit.getAlias(id));
+            addItem(EditorViewType::cmAliasView, mAliasUnit.getAlias(id));
         }
     } else if (kind == u"Timer") {
         for (const int id : mTimerUnit.findItems(name)) {
-            addOwner(mTimerUnit.getTimer(id));
+            addItem(EditorViewType::cmTimerView, mTimerUnit.getTimer(id));
         }
     } else if (kind == u"Key") {
         for (const int id : mKeyUnit.findItems(name, true, true)) {
-            addOwner(mKeyUnit.getKey(id));
+            addItem(EditorViewType::cmKeysView, mKeyUnit.getKey(id));
         }
     } else if (kind == u"Button") {
         for (const int id : mActionUnit.findItems(name)) {
-            addOwner(mActionUnit.getAction(id));
+            addItem(EditorViewType::cmActionView, mActionUnit.getAction(id));
         }
     }
-    return owners;
+    return items;
 }
 
 static QMap<QString, QString> packageOrModuleInfo(const Host& host, const QString& name)
@@ -7396,10 +7427,11 @@ void Host::hideMudletsVariables()
 {
     auto varUnit = getLuaInterface()->getVarUnit();
 
-    // remember which users' saved variables shouldn't be hidden
+    // remember which users' saved variables shouldn't be hidden: every one not
+    // hidden as Mudlet's own, the ones the user hid included
     QVector<QString> unhideSavedVars;
     for (const auto& variable : std::as_const(varUnit->savedVars)) {
-        if (!varUnit->isHidden(variable)) {
+        if (!varUnit->hidden.contains(variable)) {
             unhideSavedVars.append(variable);
         }
     }
@@ -7410,9 +7442,15 @@ void Host::hideMudletsVariables()
     LuaInterface* lI = getLuaInterface();
     lI->getVars(true);
 
-    // unhide user's saved variables
+    // unhide user's saved variables. One the user hid stays hidden by the user
+    // alone, so like any member the user hid it goes into a save with its table
+    // and unticking it leaves it out (VarUnit::ridesAlong())
     for (const auto& variable : std::as_const(unhideSavedVars)) {
+        const bool hiddenByUser = varUnit->hiddenByUser.contains(variable);
         varUnit->removeHidden(variable);
+        if (hiddenByUser) {
+            varUnit->addHidden(variable);
+        }
     }
 }
 
@@ -8418,6 +8456,17 @@ std::optional<QString> Host::commandLineText(const QString& name) const
 std::optional<QString> Host::commandLineStyleSheet(const QString& name) const
 {
     return mWindowRegistry.commandLineStyleSheet(name);
+}
+
+std::optional<QString> Host::commandLinePlaceholder(const QString& name) const
+{
+    return mWindowRegistry.commandLinePlaceholder(name);
+}
+
+QString Host::defaultCommandLinePlaceholder()
+{
+    //: Placeholder shown in the empty main input line, only while Mudlet runs for the first time
+    return MudletApp::firstLaunch() ? tr("Text to send to the game") : QString();
 }
 
 std::optional<bool> Host::commandLineSavesHistory(const QString& name) const
